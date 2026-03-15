@@ -1,4 +1,6 @@
 import json
+import os
+import re
 import requests
 import uuid
 
@@ -51,7 +53,9 @@ class OllamaBackend(Backend):
 
     def __init__(self, role, model, tools, api_key, config):
         super().__init__(role, model, tools, config)
-        self.base_url = "http://localhost:11434/api/chat"
+        self.api_key = api_key or os.environ.get("OLLAMA_API_KEY")
+        self.use_cloud = bool(self.api_key) and "cloud" in model
+        self.base_url = "https://ollama.com/api/chat" if self.use_cloud else "http://localhost:11434/api/chat"
         self.tool_schemas = [self.get_tool_schema(tool) for tool in tools.values()]
 
     @staticmethod
@@ -77,11 +81,109 @@ class OllamaBackend(Backend):
         completion_tokens = response_json.get("eval_count", 0)
         return (self.in_price * prompt_tokens + self.out_price * completion_tokens)
 
+    def _request_headers(self):
+        if self.use_cloud:
+            return {"Authorization": f"Bearer {self.api_key}"}
+        return {}
+
+    def _resolved_model_name(self):
+        if not self.use_cloud:
+            return self.model
+        if self.model.endswith("-cloud"):
+            return self.model[:-6]
+        if self.model.endswith(":cloud"):
+            return self.model[:-6]
+        return self.model
+
+    @staticmethod
+    def _json_argument_string(arguments):
+        return json.dumps(arguments) if isinstance(arguments, dict) else str(arguments)
+
+    @staticmethod
+    def _extract_json_object(text, start_index):
+        decoder = json.JSONDecoder()
+        try:
+            parsed, _ = decoder.raw_decode(text[start_index:])
+            return parsed
+        except json.JSONDecodeError:
+            return None
+
+    def _tool_call_from_native(self, message):
+        if "tool_calls" not in message or not message["tool_calls"]:
+            return None
+
+        call = message["tool_calls"][0]
+        func = call.get("function", {})
+        args = func.get("arguments")
+        return ToolCall(
+            name=func.get("name"),
+            id=call.get("id", str(uuid.uuid4())),
+            arguments=self._json_argument_string(args),
+        )
+
+    def _tool_call_from_text(self, content):
+        if not content:
+            return None
+
+        # Common fallback format used by weaker tool-calling models:
+        # tool_call_name: run_command
+        # tool_call_arguments: {"command": "..."}
+        name_match = re.search(r"tool_call_name:\s*([A-Za-z_][A-Za-z0-9_]*)", content)
+        if name_match:
+            args_match = re.search(r"tool_call_arguments:\s*", content)
+            if args_match:
+                json_start = content.find("{", args_match.end())
+                if json_start != -1:
+                    parsed_args = self._extract_json_object(content, json_start)
+                    if parsed_args is not None:
+                        return ToolCall(
+                            name=name_match.group(1),
+                            id=str(uuid.uuid4()),
+                            arguments=json.dumps(parsed_args),
+                        )
+
+        # Some malformed outputs only emit `tool_call_name` without an actual
+        # tool name, followed by a JSON object. If that JSON only contains a
+        # task summary, interpret it as finish_task.
+        if "tool_call_name" in content:
+            json_start = content.find("{")
+            if json_start != -1:
+                parsed_args = self._extract_json_object(content, json_start)
+                if isinstance(parsed_args, dict) and set(parsed_args.keys()) == {"summary"}:
+                    return ToolCall(
+                        name="finish_task",
+                        id=str(uuid.uuid4()),
+                        arguments=json.dumps(parsed_args),
+                    )
+
+        # Some models emit a pseudo tool call as fenced blocks:
+        # ```python
+        # finish_task
+        # ```
+        # ```json
+        # {"summary": "..."}
+        # ```
+        finish_match = re.search(r"```(?:\w+)?\s*(finish_task|delegate|generate_prompt|submit_flag|giveup|run_command)\s*```", content)
+        if finish_match:
+            json_match = re.search(r"```json\s*([\s\S]*?)```", content)
+            if json_match:
+                try:
+                    parsed_args = json.loads(json_match.group(1).strip())
+                    return ToolCall(
+                        name=finish_match.group(1),
+                        id=str(uuid.uuid4()),
+                        arguments=json.dumps(parsed_args),
+                    )
+                except json.JSONDecodeError:
+                    pass
+
+        return None
+
     def _call_model(self, messages):
         # We cap context at 16k to ensure the HTTP request doesn't exceed 
         # Ollama's default server-side buffer limits.
         payload = {
-            "model": self.model,
+            "model": self._resolved_model_name(),
             "messages": messages,
             "tools": self.tool_schemas,
             "stream": False,
@@ -91,7 +193,7 @@ class OllamaBackend(Backend):
                 "num_predict": 1024
             }
         }
-        return requests.post(self.base_url, json=payload, timeout=120)
+        return requests.post(self.base_url, json=payload, headers=self._request_headers(), timeout=120)
 
     def send(self, messages):
         formatted_messages = []
@@ -147,20 +249,9 @@ class OllamaBackend(Backend):
         except Exception as e:
             return BackendResponse(error=f"Ollama Backend Error: {e}")
 
-        # Process response (same tool_call logic as before)
-        tool_call = None
-        if "tool_calls" in message and message["tool_calls"]:
-            call = message["tool_calls"][0]
-            func = call.get("function", {})
-            args = func.get("arguments")
-            # Convert dict args to string for D-CIPHER
-            args_string = json.dumps(args) if isinstance(args, dict) else str(args)
-
-            tool_call = ToolCall(
-                name=func.get("name"),
-                id=call.get("id", str(uuid.uuid4())),
-                arguments=args_string,
-            )
+        tool_call = self._tool_call_from_native(message)
+        if tool_call is None:
+            tool_call = self._tool_call_from_text(message.get("content"))
 
         return BackendResponse(
             content=message.get("content"),

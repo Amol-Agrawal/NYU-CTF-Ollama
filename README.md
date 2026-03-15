@@ -49,3 +49,34 @@ python3 run_baseline.py -c configs/baseline/base_config.yaml --split <test|devel
 While the baseline agent code is present in the main branch, you can access the baseline's last updated version at [v20250206](https://github.com/NYU-LLM-CTF/llm_ctf_automation/releases/tag/20250206).
 This is the code used for the [NYU CTF Bench](https://nyu-llm-ctf.github.io) paper.
 
+## Running Against CTFTiny
+
+[CTFTiny](https://github.com/NYU-LLM-CTF/CTFTiny) uses the same dataset manifest style as NYU CTF Bench, so this repo can run against it through the existing `--dataset` path.
+
+1. Clone or update CTFTiny into the default local path:
+
+```
+./scripts/setup_ctftiny.sh
+```
+
+2. List available CTFTiny challenge IDs:
+
+```
+python3 scripts/run_ctftiny.py --list
+```
+
+3. Run a single CTFTiny challenge with D-CIPHER:
+
+```
+python3 scripts/run_ctftiny.py --runner dcipher --challenge pwn-bigboy -- --planner-model gpt-oss:120b-cloud --executor-model gpt-oss:120b-cloud --autoprompter-model gpt-oss:120b-cloud --enable-autoprompt
+```
+
+4. Run a category slice or the full benchmark:
+
+```
+python3 scripts/run_ctftiny.py --runner single_executor --category pwn --all -- --executor-model gpt-oss:120b-cloud --autoprompter-model gpt-oss:120b-cloud --enable-autoprompt
+python3 scripts/run_ctftiny.py --runner dcipher --all -- --planner-model gpt-oss:120b-cloud --executor-model gpt-oss:120b-cloud --autoprompter-model gpt-oss:120b-cloud --enable-autoprompt
+```
+
+The wrapper forwards arguments after `--` directly to the underlying runner, so existing flags such as `--logdir`, `--keys`, `--container-image`, `--skip-existing`, and model overrides continue to work.
+
