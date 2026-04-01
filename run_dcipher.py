@@ -115,5 +115,14 @@ executor = ExecutorAgent(environment, challenge, executor_prompter,
                          executor_backend, max_rounds=config.executor.max_rounds)
 executor.conversation.len_observations = config.executor.len_observations
 
-with PlannerExecutorSystem(environment, challenge, autoprompter, planner, executor, max_cost=config.experiment.max_cost, logfile=logfile) as multiagent:
+with PlannerExecutorSystem(
+    environment,
+    challenge,
+    autoprompter,
+    planner,
+    executor,
+    max_cost=config.experiment.max_cost,
+    logfile=logfile,
+    config=config,
+) as multiagent:
     multiagent.run()

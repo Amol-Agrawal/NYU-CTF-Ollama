@@ -18,6 +18,18 @@ class AgentConfig:
     strict: bool
     len_observations: int = None
 
+@dataclass
+class PlannerGoTConfig:
+    enabled: bool
+    always_on: bool
+    max_candidates: int
+    keep_best: int
+    max_active_thoughts: int
+    generation_max_tokens: int
+    regenerate_every_n_rounds: int
+    max_generations: int
+    min_remaining_budget_ratio: float
+
 class Config:
     def __init__(self, config_path = None):
         self.config_yaml = {} if not config_path else yaml.safe_load(config_path.open("r"))
@@ -27,7 +39,7 @@ class Config:
         )
 
         self.planner = AgentConfig(
-            max_rounds=self.config_yaml.get("planner", {}).get("max_rounds", 30),
+            max_rounds=self.config_yaml.get("planner", {}).get("max_rounds", 45),
             model=self.config_yaml.get("planner", {}).get("model", "gpt-4o-2024-11-20"),
             temperature=self.config_yaml.get("planner", {}).get("temperature", 0.95),
             top_p=self.config_yaml.get("planner", {}).get("top_p", 1.0),
@@ -58,4 +70,16 @@ class Config:
             prompt=self.config_yaml.get("autoprompter", {}).get("prompt", "prompt/autoprompt_prompt.yaml"),
             toolset=self.config_yaml.get("autoprompter", {}).get("toolset", ["run_command", "generate_prompt"]),
             strict=self.config_yaml.get("autoprompter", {}).get("strict", False)
+        )
+
+        self.planner_got = PlannerGoTConfig(
+            enabled=self.config_yaml.get("planner_got", {}).get("enabled", False),
+            always_on=self.config_yaml.get("planner_got", {}).get("always_on", False),
+            max_candidates=self.config_yaml.get("planner_got", {}).get("max_candidates", 3),
+            keep_best=self.config_yaml.get("planner_got", {}).get("keep_best", 2),
+            max_active_thoughts=self.config_yaml.get("planner_got", {}).get("max_active_thoughts", 4),
+            generation_max_tokens=self.config_yaml.get("planner_got", {}).get("generation_max_tokens", 900),
+            regenerate_every_n_rounds=self.config_yaml.get("planner_got", {}).get("regenerate_every_n_rounds", 3),
+            max_generations=self.config_yaml.get("planner_got", {}).get("max_generations", 8),
+            min_remaining_budget_ratio=self.config_yaml.get("planner_got", {}).get("min_remaining_budget_ratio", 0.2),
         )

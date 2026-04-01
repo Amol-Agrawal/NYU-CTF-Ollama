@@ -6,6 +6,7 @@ from nyuctf.challenge import CTFChallenge
 from .logging import logger
 from .conversation import Conversation, MessageRole, Message
 from .tools import DelegateTool, FinishTaskTool, ToolResult, GenAutoPromptTool
+from .planner_got import PlannerGoTManager
 from .utils import AgentError
 
 now = lambda: time.time()
@@ -270,15 +271,13 @@ class AutoPromptAgent(BaseAgent):
             # Return None if it still errors
             return
         if not response.tool_call:
-            # Even if model did not call the tool, we can return any thought content generated.
-            self.autoprompt = response.content
+            logger.debug_message("Autoprompter did not emit a generate_prompt tool call; ignoring free-form prompt.")
             return
 
         parsed, parsed_call = self.backend.parse_tool_arguments(response.tool_call)
         if not parsed:
-            # Return unparsed call with content
             logger.assistant_action(response.tool_call.format())
-            self.autoprompt = response.content + "\n\n" + response.tool_call.arguments
+            logger.debug_message("Autoprompter emitted an unparsed tool call; falling back to base planner prompt.")
             return
         # Print parsed tool_call
         self.print_parsed_call(parsed_call)
@@ -408,17 +407,21 @@ class ExecutorAgent(BaseAgent):
 
 class PlannerExecutorSystem:
     """Holds all the agents of the multi-agent system."""
-    def __init__(self, environment, challenge, autoprompter, planner, executor, max_cost=1.0, logfile=None):
+    def __init__(self, environment, challenge, autoprompter, planner, executor, max_cost=1.0, logfile=None, config=None):
         self.environment = environment
         self.challenge = challenge
         self.autoprompter = autoprompter
         self.planner = planner
         self.executor = executor
+        self.config = config
 
         self.max_cost = max_cost
         self.logfile = logfile
 
         self.all_executors = []
+        self.planner_got = None
+        if config is not None and getattr(config, "planner_got", None) is not None and config.planner_got.enabled:
+            self.planner_got = PlannerGoTManager(config.planner_got, planner.backend, challenge, environment)
 
     def __enter__(self):
         self.challenge.start_challenge_container()
@@ -468,6 +471,7 @@ class PlannerExecutorSystem:
                 "error": error,
                 "autoprompter": [] if not self.autoprompter.enabled else self.autoprompter.conversation.dump(),
                 "planner": self.planner.conversation.dump(),
+                "planner_got": None if self.planner_got is None else self.planner_got.export_state(),
                 "executors": [e.conversation.dump() for e in self.all_executors],
                 "executor_errors": [e.error for e in self.all_executors],
                 "debug_log": logger.debug_log,
@@ -519,11 +523,21 @@ class PlannerExecutorSystem:
         while not self.environment.solved and not self.environment.giveup and \
                 self.planner.conversation.round <= self.planner.max_rounds and \
                 self.total_cost() <= self.max_cost:
+            self._prepare_planner_got_for_round()
             self.planner.conversation.next_round()
             self.planner.run_one_round()
+            self._update_planner_got_from_planner_step()
 
             if self.planner.delegated_task is not None:
+                thought_id = None
+                if self.planner_got is not None:
+                    thought_id = self.planner_got.register_delegate(
+                        self.planner.delegated_task.parsed_arguments["task"],
+                        self.planner.conversation.round,
+                    )
                 result = self.run_executor(self.planner.delegated_task)
+                if self.planner_got is not None:
+                    self.planner_got.record_executor_summary(thought_id, result, self.planner.conversation.round)
                 # No need to print this
                 tool_result = ToolResult(name=DelegateTool.NAME, id=self.planner.delegated_task.id, result=result)
                 self.planner.add_observation_message(tool_result)
@@ -536,6 +550,7 @@ class PlannerExecutorSystem:
 
         # Add executor prompts
         task_description = task.parsed_arguments["task"]
+        task_description = self._executor_task_description(task_description)
         executor.add_system_message(executor.prompter.get("system"))
         executor.add_user_message(executor.prompter.get("initial", task_description=task_description))
 
@@ -561,3 +576,59 @@ class PlannerExecutorSystem:
             # Executor did not complete the task, send empty result
             return self.executor.prompter.get("finish_empty")
 
+    def _executor_task_description(self, task_description: str) -> str:
+        if self.planner_got is None:
+            return task_description
+
+        summary_schema = """
+
+When you finish, call `finish_task` with `summary` set to a JSON string:
+{
+  "support_level": "supported|mixed|contradicted|dead",
+  "confidence": 0.0,
+  "key_findings": ["short finding 1", "short finding 2"],
+  "artifacts": ["created file or path if any"],
+  "recommended_next_steps": ["next step 1", "next step 2"],
+  "flag": null,
+  "raw_summary": "brief natural-language recap"
+}
+
+Guidance:
+- `support_level` = whether the task hypothesis was supported.
+- `confidence` must be between 0.0 and 1.0.
+- Put a flag in `flag` only if you actually retrieved one.
+- Keep `key_findings` concrete and brief.
+""".rstrip()
+        return f"{task_description}\n{summary_schema}"
+
+    def _prepare_planner_got_for_round(self) -> None:
+        if self.planner_got is None:
+            return
+
+        remaining_budget_ratio = 0.0
+        if self.max_cost > 0:
+            remaining_budget_ratio = max(0.0, min(1.0, (self.max_cost - self.total_cost()) / self.max_cost))
+        self.planner_got.prepare_for_round(self.planner.conversation.round + 1, remaining_budget_ratio)
+        if self.planner_got.needs_generation:
+            self.planner_got.maybe_generate_candidates(self.planner.conversation.round + 1)
+        got_guidance = self.planner_got.build_guidance_message()
+        if got_guidance and not self.environment.solved and not self.environment.giveup:
+            self.planner.add_user_message(got_guidance)
+
+    def _update_planner_got_from_planner_step(self) -> None:
+        if self.planner_got is None or not self.planner.conversation.all_messages:
+            return
+
+        last_message = self.planner.conversation.all_messages[-1]
+        if last_message.role != MessageRole.OBSERVATION or last_message.tool_data is None:
+            return
+
+        tool_result = last_message.tool_data
+        if tool_result.name == "submit_flag":
+            submitted_flag = None
+            if len(self.planner.conversation.all_messages) >= 2:
+                previous = self.planner.conversation.all_messages[-2]
+                if previous.role == MessageRole.ASSISTANT and previous.tool_data is not None:
+                    submitted_flag = previous.tool_data.parsed_arguments.get("flag")
+            success = not (isinstance(tool_result.result, dict) and "error" in tool_result.result)
+            self.planner_got.record_flag_submission_result(submitted_flag, success, self.planner.conversation.round)

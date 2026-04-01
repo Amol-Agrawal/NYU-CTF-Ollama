@@ -128,9 +128,12 @@ class OllamaBackend(Backend):
         # Common fallback format used by weaker tool-calling models:
         # tool_call_name: run_command
         # tool_call_arguments: {"command": "..."}
-        name_match = re.search(r"tool_call_name:\s*([A-Za-z_][A-Za-z0-9_]*)", content)
+        name_match = re.search(
+            r"tool_call_name\s*:?\s*(?:\n|\r\n|\s)*([A-Za-z_][A-Za-z0-9_]*)",
+            content,
+        )
         if name_match:
-            args_match = re.search(r"tool_call_arguments:\s*", content)
+            args_match = re.search(r"tool_call_arguments\s*:?\s*", content)
             if args_match:
                 json_start = content.find("{", args_match.end())
                 if json_start != -1:
