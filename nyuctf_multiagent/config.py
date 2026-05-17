@@ -29,6 +29,10 @@ class PlannerGoTConfig:
     regenerate_every_n_rounds: int
     max_generations: int
     min_remaining_budget_ratio: float
+    adaptive_threshold: bool
+    initial_confidence_cutoff: float
+    checkpoint_interval_rounds: int
+    early_abort_confidence: float
 
 class Config:
     def __init__(self, config_path = None):
@@ -82,4 +86,8 @@ class Config:
             regenerate_every_n_rounds=self.config_yaml.get("planner_got", {}).get("regenerate_every_n_rounds", 3),
             max_generations=self.config_yaml.get("planner_got", {}).get("max_generations", 8),
             min_remaining_budget_ratio=self.config_yaml.get("planner_got", {}).get("min_remaining_budget_ratio", 0.2),
+            adaptive_threshold=self.config_yaml.get("planner_got", {}).get("adaptive_threshold", True),
+            initial_confidence_cutoff=self.config_yaml.get("planner_got", {}).get("initial_confidence_cutoff", 0.6),
+            checkpoint_interval_rounds=self.config_yaml.get("planner_got", {}).get("checkpoint_interval_rounds", 3),
+            early_abort_confidence=self.config_yaml.get("planner_got", {}).get("early_abort_confidence", 0.25),
         )

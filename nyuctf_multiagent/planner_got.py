@@ -42,6 +42,10 @@ class PlannerGoTConfig:
     regenerate_every_n_rounds: int = 3
     max_generations: int = 8
     min_remaining_budget_ratio: float = 0.2
+    adaptive_threshold: bool = True
+    initial_confidence_cutoff: float = 0.6
+    checkpoint_interval_rounds: int = 3
+    early_abort_confidence: float = 0.25
 
 
 @dataclass
@@ -101,6 +105,8 @@ class PlannerGoTManager:
         self.last_generation_round: Optional[int] = None
         self.generation_count: int = 0
         self.last_budget_ratio: Optional[float] = None
+        self.current_confidence_cutoff: float = config.initial_confidence_cutoff
+        self.checkpoint_count: int = 0
 
     def _new_thought_id(self) -> str:
         return uuid.uuid4().hex[:8]
@@ -251,6 +257,14 @@ class PlannerGoTManager:
 
         if planner_round - self.last_generation_round >= max(1, self.config.regenerate_every_n_rounds):
             self.needs_generation = True
+
+        # Check for branches that need regeneration due to low probability
+        if self.config.adaptive_threshold and self.active_ids:
+            for tid in self.active_ids[:]:
+                if self.should_regenerate_branch(tid):
+                    self.needs_generation = True
+                    logger.debug_message(f"Branch {tid} has low probability, triggering regeneration")
+                    break
 
     def _generation_prompt(self) -> List[dict]:
         system = (
@@ -547,6 +561,83 @@ Requirements:
         self.activation_reason = reason
         self.needs_generation = self.generation_count < self.config.max_generations
         self.last_guidance = None
+
+    def evaluate_branch_probability(self, thought_id: str) -> float:
+        """Evaluate the probability of success for a branch based on confidence and evidence."""
+        if thought_id not in self.thoughts:
+            return 0.0
+        thought = self.thoughts[thought_id]
+        base_confidence = thought.confidence
+        evidence_boost = 0.0
+        if thought.evidence:
+            latest = thought.evidence[-1]
+            support = latest.get("support_level", "").lower()
+            if support == "supported":
+                evidence_boost = 0.2
+            elif support == "contradicted":
+                evidence_boost = -0.3
+        return max(0.0, min(1.0, base_confidence + evidence_boost))
+
+    def should_regenerate_branch(self, thought_id: str) -> bool:
+        """Check if a branch should be regenerated due to low probability."""
+        if not self.config.adaptive_threshold:
+            return False
+        prob = self.evaluate_branch_probability(thought_id)
+        return prob < self.current_confidence_cutoff
+
+    def record_checkpoint(self, thought_id: str, checkpoint_data: dict, planner_round: int) -> None:
+        """Record intermediate checkpoint data from executor."""
+        if not self.config.enabled or thought_id not in self.thoughts:
+            return
+
+        thought = self.thoughts[thought_id]
+        self.checkpoint_count += 1
+
+        # Parse checkpoint data
+        support_level = checkpoint_data.get("support_level", "mixed")
+        confidence = self._normalize_confidence(checkpoint_data.get("confidence", 0.5))
+        key_findings = checkpoint_data.get("key_findings", [])
+        blockers = checkpoint_data.get("blockers", [])
+        recommended_next_steps = checkpoint_data.get("recommended_next_steps", [])
+
+        # Create evidence record
+        evidence = {
+            "support_level": support_level,
+            "confidence": confidence,
+            "key_findings": key_findings,
+            "artifacts": [],  # No artifacts in checkpoint
+            "recommended_next_steps": recommended_next_steps,
+            "raw_summary": f"Checkpoint: {support_level} support, blockers: {blockers}",
+            "blockers": blockers
+        }
+
+        self._store_evidence(thought, evidence, planner_round, source="checkpoint")
+
+        # Update thought status based on checkpoint
+        thought.confidence = confidence
+        thought.score += self._evidence_score_delta(evidence)
+
+        if support_level.lower() == "supported":
+            thought.status = "promising"
+        elif support_level.lower() in ["contradicted", "dead"]:
+            thought.status = "dead"
+            # Trigger regeneration if confidence too low
+            if confidence < self.config.early_abort_confidence:
+                self.activate("checkpoint indicated dead branch", planner_round)
+        else:
+            thought.status = "tested"
+
+        # Update active set
+        ranked = self.rank_active_thoughts()
+        self.active_ids = [t.id for t in ranked[: self.config.max_active_thoughts] if t.status != "dead"]
+        if thought.status != "dead" and thought.id not in self.active_ids:
+            self.active_ids.append(thought.id)
+        self.recommended_id = self.active_ids[0] if self.active_ids else None
+
+        # Adapt threshold based on performance
+        if self.config.adaptive_threshold and self.checkpoint_count % 5 == 0:
+            avg_confidence = sum(t.confidence for t in self.thoughts.values() if t.evidence) / max(1, len([t for t in self.thoughts.values() if t.evidence]))
+            self.current_confidence_cutoff = max(0.3, min(0.8, avg_confidence - 0.1))
 
     def record_executor_summary(self, thought_id: Optional[str], summary: str, planner_round: int) -> None:
         if not self.config.enabled:

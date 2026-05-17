@@ -1,6 +1,7 @@
 import time
 import json
 from pathlib import Path
+from typing import Optional
 from nyuctf.challenge import CTFChallenge
 
 from .logging import logger
@@ -560,6 +561,18 @@ class PlannerExecutorSystem:
             executor.conversation.next_round()
             executor.run_one_round()
 
+            # Check for checkpoint after certain rounds
+            if self.planner_got is not None and self.planner_got.config.checkpoint_interval_rounds > 0:
+                if executor.conversation.round % self.planner_got.config.checkpoint_interval_rounds == 0:
+                    checkpoint_data = self._extract_checkpoint_from_executor(executor)
+                    if checkpoint_data:
+                        thought_id = self.planner_got.register_delegate(task.parsed_arguments["task"], self.planner.conversation.round)
+                        self.planner_got.record_checkpoint(thought_id, checkpoint_data, self.planner.conversation.round)
+                        # Check if we should abort or continue
+                        if self.planner_got.should_regenerate_branch(thought_id):
+                            logger.print("Aborting executor due to low checkpoint confidence", style="yellow")
+                            break
+
         if not self.environment.solved and self.total_cost() <= self.max_cost \
                 and executor.finish_summary is None:
             # Prompt last time for finish_summary
@@ -600,6 +613,48 @@ Guidance:
 - Keep `key_findings` concrete and brief.
 """.rstrip()
         return f"{task_description}\n{summary_schema}"
+
+    def _extract_checkpoint_from_executor(self, executor) -> Optional[dict]:
+        """Extract checkpoint data from executor's recent messages."""
+        if not executor.conversation.all_messages:
+            return None
+
+        # Look for recent assistant messages that might contain checkpoint info
+        # For now, this is a placeholder - in practice, we'd need the executor to explicitly call a checkpoint tool
+        # or parse natural language for checkpoint indicators
+        last_assistant = None
+        for msg in reversed(executor.conversation.all_messages):
+            if msg.role == MessageRole.ASSISTANT:
+                last_assistant = msg
+                break
+
+        if not last_assistant or not last_assistant.content:
+            return None
+
+        # Simple heuristic: look for checkpoint keywords in the content
+        content = last_assistant.content.lower()
+        if "checkpoint" in content or "progress" in content:
+            # Extract basic info - this would be improved with proper tool integration
+            confidence = 0.5  # default
+            if "confident" in content:
+                confidence = 0.8
+            elif "uncertain" in content or "stuck" in content:
+                confidence = 0.3
+
+            support_level = "mixed"
+            if "working" in content or "progress" in content:
+                support_level = "supported"
+            elif "failed" in content or "error" in content:
+                support_level = "contradicted"
+
+            return {
+                "support_level": support_level,
+                "confidence": confidence,
+                "key_findings": ["Progress update from executor"],
+                "blockers": ["None identified"] if support_level == "supported" else ["Execution challenges"],
+                "recommended_next_steps": ["Continue current approach"]
+            }
+        return None
 
     def _prepare_planner_got_for_round(self) -> None:
         if self.planner_got is None:

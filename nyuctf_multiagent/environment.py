@@ -77,4 +77,3 @@ class CTFEnvironment:
     @property
     def container_home(self):
         return Path("/home/ctfplayer")
-
