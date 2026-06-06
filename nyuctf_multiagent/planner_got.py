@@ -4,8 +4,10 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
+from .config import PlannerGoTConfig
 from .conversation import Conversation
 from .logging import logger
+from .planner_got_tuning import PLANNER_GOT_HEURISTICS
 
 
 @dataclass
@@ -29,23 +31,6 @@ class PlannerThought:
 
     def short(self) -> str:
         return f"[{self.id}] {self.hypothesis}"
-
-
-@dataclass
-class PlannerGoTConfig:
-    enabled: bool = False
-    always_on: bool = False
-    max_candidates: int = 3
-    keep_best: int = 2
-    max_active_thoughts: int = 4
-    generation_max_tokens: int = 900
-    regenerate_every_n_rounds: int = 3
-    max_generations: int = 8
-    min_remaining_budget_ratio: float = 0.2
-    adaptive_threshold: bool = True
-    initial_confidence_cutoff: float = 0.6
-    checkpoint_interval_rounds: int = 3
-    early_abort_confidence: float = 0.25
 
 
 @dataclass
@@ -310,9 +295,9 @@ Requirements:
         try:
             value = float(value)
         except (TypeError, ValueError):
-            return 0.5
+            return PLANNER_GOT_HEURISTICS.default_confidence
         if value > 1.0:
-            value = value / 10.0
+            value = value / PLANNER_GOT_HEURISTICS.confidence_ten_point_divisor
         return max(0.0, min(1.0, value))
 
     def _initial_score(self, candidate: dict) -> float:
@@ -323,13 +308,13 @@ Requirements:
         confidence = self._normalize_confidence(candidate.get("confidence"))
 
         if task:
-            score += 1.0
-        if len(task) > 40:
-            score += 0.25
+            score += PLANNER_GOT_HEURISTICS.task_presence_bonus
+        if len(task) > PLANNER_GOT_HEURISTICS.long_task_threshold_chars:
+            score += PLANNER_GOT_HEURISTICS.long_task_bonus
         if expected:
-            score += 0.5
-        if len(hypothesis) > 20:
-            score += 0.25
+            score += PLANNER_GOT_HEURISTICS.expected_evidence_bonus
+        if len(hypothesis) > PLANNER_GOT_HEURISTICS.long_hypothesis_threshold_chars:
+            score += PLANNER_GOT_HEURISTICS.long_hypothesis_bonus
         score += confidence
 
         normalized_task = set(re.findall(r"[a-zA-Z0-9_]+", task.lower()))
@@ -338,7 +323,7 @@ Requirements:
             overlap = len(normalized_task & active_task)
             if normalized_task and active_task:
                 ratio = overlap / max(len(normalized_task), 1)
-                score -= ratio * 0.75
+                score -= ratio * PLANNER_GOT_HEURISTICS.task_overlap_penalty
         return score
 
     def rank_active_thoughts(self) -> List[PlannerThought]:
@@ -494,7 +479,7 @@ Requirements:
         thought.delegated_round = planner_round
         thought.attempts += 1
         if thought.attempts > 1:
-            thought.score -= 0.4 * (thought.attempts - 1)
+            thought.score -= PLANNER_GOT_HEURISTICS.repeated_delegate_penalty * (thought.attempts - 1)
         self.recommended_id = thought.id
         self.needs_generation = False
         return thought.id
@@ -517,8 +502,8 @@ Requirements:
 
         return {
             "support_level": support,
-            "confidence": 0.5,
-            "key_findings": [summary[:400].strip()] if summary else [],
+            "confidence": PLANNER_GOT_HEURISTICS.default_confidence,
+            "key_findings": [summary[: PLANNER_GOT_HEURISTICS.fallback_summary_chars].strip()] if summary else [],
             "artifacts": [],
             "recommended_next_steps": [],
             "flag": None,
@@ -533,19 +518,19 @@ Requirements:
 
         delta = 0.0
         if support == "supported":
-            delta += 1.5
+            delta += PLANNER_GOT_HEURISTICS.support_delta_supported
         elif support == "mixed":
-            delta += 0.25
+            delta += PLANNER_GOT_HEURISTICS.support_delta_mixed
         elif support in {"contradicted", "dead"}:
-            delta -= 1.5
+            delta += PLANNER_GOT_HEURISTICS.support_delta_contradicted
 
         delta += confidence
         if findings:
-            delta += min(len(findings), 3) * 0.2
+            delta += min(len(findings), PLANNER_GOT_HEURISTICS.max_findings_counted) * PLANNER_GOT_HEURISTICS.per_finding_bonus
         if next_steps:
-            delta += 0.3
+            delta += PLANNER_GOT_HEURISTICS.next_steps_bonus
         if evidence.get("flag"):
-            delta += 2.0
+            delta += PLANNER_GOT_HEURISTICS.candidate_flag_bonus
         return delta
 
     def activate(self, reason: str, planner_round: int) -> None:
@@ -573,9 +558,9 @@ Requirements:
             latest = thought.evidence[-1]
             support = latest.get("support_level", "").lower()
             if support == "supported":
-                evidence_boost = 0.2
+                evidence_boost = PLANNER_GOT_HEURISTICS.supported_branch_boost
             elif support == "contradicted":
-                evidence_boost = -0.3
+                evidence_boost = PLANNER_GOT_HEURISTICS.contradicted_branch_penalty
         return max(0.0, min(1.0, base_confidence + evidence_boost))
 
     def should_regenerate_branch(self, thought_id: str) -> bool:
@@ -595,7 +580,9 @@ Requirements:
 
         # Parse checkpoint data
         support_level = checkpoint_data.get("support_level", "mixed")
-        confidence = self._normalize_confidence(checkpoint_data.get("confidence", 0.5))
+        confidence = self._normalize_confidence(
+            checkpoint_data.get("confidence", PLANNER_GOT_HEURISTICS.default_confidence)
+        )
         key_findings = checkpoint_data.get("key_findings", [])
         blockers = checkpoint_data.get("blockers", [])
         recommended_next_steps = checkpoint_data.get("recommended_next_steps", [])
@@ -635,9 +622,18 @@ Requirements:
         self.recommended_id = self.active_ids[0] if self.active_ids else None
 
         # Adapt threshold based on performance
-        if self.config.adaptive_threshold and self.checkpoint_count % 5 == 0:
+        if (
+            self.config.adaptive_threshold
+            and self.checkpoint_count % PLANNER_GOT_HEURISTICS.adaptive_threshold_checkpoint_period == 0
+        ):
             avg_confidence = sum(t.confidence for t in self.thoughts.values() if t.evidence) / max(1, len([t for t in self.thoughts.values() if t.evidence]))
-            self.current_confidence_cutoff = max(0.3, min(0.8, avg_confidence - 0.1))
+            self.current_confidence_cutoff = max(
+                PLANNER_GOT_HEURISTICS.adaptive_threshold_floor,
+                min(
+                    PLANNER_GOT_HEURISTICS.adaptive_threshold_ceiling,
+                    avg_confidence - PLANNER_GOT_HEURISTICS.adaptive_threshold_offset,
+                ),
+            )
 
     def record_executor_summary(self, thought_id: Optional[str], summary: str, planner_round: int) -> None:
         if not self.config.enabled:
@@ -701,11 +697,14 @@ Requirements:
                 matched = True
                 if success:
                     thought.status = "solved"
-                    thought.score += 5.0
+                    thought.score += PLANNER_GOT_HEURISTICS.solved_flag_bonus
                 else:
                     thought.status = "flag_rejected"
-                    thought.score -= 6.0
-                    thought.confidence = min(thought.confidence, 0.2)
+                    thought.score += PLANNER_GOT_HEURISTICS.rejected_flag_penalty
+                    thought.confidence = min(
+                        thought.confidence,
+                        PLANNER_GOT_HEURISTICS.rejected_flag_confidence_cap,
+                    )
                     evidence["support_level"] = "contradicted"
                     evidence["flag_rejected"] = True
                     steps = evidence.setdefault("recommended_next_steps", [])

@@ -29,6 +29,26 @@ class OllamaBackend(Backend):
         "cost_per_input_token": 1e-07,
         "cost_per_output_token": 2e-07
     },
+    "qwen3.5:397b-cloud": {
+        "max_context": 256000,
+        "cost_per_input_token": 1e-07,
+        "cost_per_output_token": 2e-07
+    },
+    "qwen3.5:397b": {
+        "max_context": 256000,
+        "cost_per_input_token": 1e-07,
+        "cost_per_output_token": 2e-07
+    },
+    "qwen3.5:cloud": {
+        "max_context": 256000,
+        "cost_per_input_token": 1e-07,
+        "cost_per_output_token": 2e-07
+    },
+    "gemini-3-flash-preview:cloud": {
+        "max_context": 256000,
+        "cost_per_input_token": 1e-07,
+        "cost_per_output_token": 2e-07
+    },
     "cogito-2.1:671b-cloud": {
         "max_context": 256000,
         "cost_per_input_token": 2e-07,
@@ -36,6 +56,26 @@ class OllamaBackend(Backend):
     },
     "gpt-oss:120b-cloud": {
         "max_context": 256000,
+        "cost_per_input_token": 1e-07,
+        "cost_per_output_token": 2e-07
+    },
+    "gpt-oss:20b-cloud": {
+        "max_context": 128000,
+        "cost_per_input_token": 5e-08,
+        "cost_per_output_token": 1e-07
+    },
+    "deepseek-v4-flash:cloud": {
+        "max_context": 1000000,
+        "cost_per_input_token": 2e-07,
+        "cost_per_output_token": 6e-07
+    },
+    "glm-5.1:cloud": {
+        "max_context": 198000,
+        "cost_per_input_token": 2e-07,
+        "cost_per_output_token": 6e-07
+    },
+    "minimax-m2.7:cloud": {
+        "max_context": 200000,
         "cost_per_input_token": 1e-07,
         "cost_per_output_token": 2e-07
     },
@@ -196,7 +236,7 @@ class OllamaBackend(Backend):
                 "num_predict": 1024
             }
         }
-        return requests.post(self.base_url, json=payload, headers=self._request_headers(), timeout=120)
+        return requests.post(self.base_url, json=payload, headers=self._request_headers(), timeout=300)
 
     def send(self, messages):
         formatted_messages = []

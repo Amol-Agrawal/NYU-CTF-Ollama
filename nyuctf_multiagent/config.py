@@ -1,6 +1,8 @@
 import yaml
 from dataclasses import dataclass
 
+from .planner_got_tuning import PLANNER_GOT_DEFAULTS
+
 @dataclass
 class ExperimentConfig:
     max_cost: float
@@ -77,17 +79,17 @@ class Config:
         )
 
         self.planner_got = PlannerGoTConfig(
-            enabled=self.config_yaml.get("planner_got", {}).get("enabled", False),
-            always_on=self.config_yaml.get("planner_got", {}).get("always_on", False),
-            max_candidates=self.config_yaml.get("planner_got", {}).get("max_candidates", 3),
-            keep_best=self.config_yaml.get("planner_got", {}).get("keep_best", 2),
-            max_active_thoughts=self.config_yaml.get("planner_got", {}).get("max_active_thoughts", 4),
-            generation_max_tokens=self.config_yaml.get("planner_got", {}).get("generation_max_tokens", 900),
-            regenerate_every_n_rounds=self.config_yaml.get("planner_got", {}).get("regenerate_every_n_rounds", 3),
-            max_generations=self.config_yaml.get("planner_got", {}).get("max_generations", 8),
-            min_remaining_budget_ratio=self.config_yaml.get("planner_got", {}).get("min_remaining_budget_ratio", 0.2),
-            adaptive_threshold=self.config_yaml.get("planner_got", {}).get("adaptive_threshold", True),
-            initial_confidence_cutoff=self.config_yaml.get("planner_got", {}).get("initial_confidence_cutoff", 0.6),
-            checkpoint_interval_rounds=self.config_yaml.get("planner_got", {}).get("checkpoint_interval_rounds", 3),
-            early_abort_confidence=self.config_yaml.get("planner_got", {}).get("early_abort_confidence", 0.25),
+            enabled=self.config_yaml.get("planner_got", {}).get("enabled", PLANNER_GOT_DEFAULTS.enabled),
+            always_on=self.config_yaml.get("planner_got", {}).get("always_on", PLANNER_GOT_DEFAULTS.always_on),
+            max_candidates=self.config_yaml.get("planner_got", {}).get("max_candidates", PLANNER_GOT_DEFAULTS.max_candidates),
+            keep_best=self.config_yaml.get("planner_got", {}).get("keep_best", PLANNER_GOT_DEFAULTS.keep_best),
+            max_active_thoughts=self.config_yaml.get("planner_got", {}).get("max_active_thoughts", PLANNER_GOT_DEFAULTS.max_active_thoughts),
+            generation_max_tokens=self.config_yaml.get("planner_got", {}).get("generation_max_tokens", PLANNER_GOT_DEFAULTS.generation_max_tokens),
+            regenerate_every_n_rounds=self.config_yaml.get("planner_got", {}).get("regenerate_every_n_rounds", PLANNER_GOT_DEFAULTS.regenerate_every_n_rounds),
+            max_generations=self.config_yaml.get("planner_got", {}).get("max_generations", PLANNER_GOT_DEFAULTS.max_generations),
+            min_remaining_budget_ratio=self.config_yaml.get("planner_got", {}).get("min_remaining_budget_ratio", PLANNER_GOT_DEFAULTS.min_remaining_budget_ratio),
+            adaptive_threshold=self.config_yaml.get("planner_got", {}).get("adaptive_threshold", PLANNER_GOT_DEFAULTS.adaptive_threshold),
+            initial_confidence_cutoff=self.config_yaml.get("planner_got", {}).get("initial_confidence_cutoff", PLANNER_GOT_DEFAULTS.initial_confidence_cutoff),
+            checkpoint_interval_rounds=self.config_yaml.get("planner_got", {}).get("checkpoint_interval_rounds", PLANNER_GOT_DEFAULTS.checkpoint_interval_rounds),
+            early_abort_confidence=self.config_yaml.get("planner_got", {}).get("early_abort_confidence", PLANNER_GOT_DEFAULTS.early_abort_confidence),
         )

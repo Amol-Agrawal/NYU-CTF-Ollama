@@ -1,5 +1,5 @@
 experiment:
-  max_cost: 1.0
+  max_cost: 1.5
   enable_autoprompt: False
 
 planner:
@@ -40,10 +40,10 @@ autoprompter:
 planner_got:
   enabled: true
   always_on: true
-  max_candidates: 2
-  keep_best: 1
-  max_active_thoughts: 2
-  generation_max_tokens: 900
+  max_candidates: 5
+  keep_best: 2
+  max_active_thoughts: 6
+  generation_max_tokens: 1600
   regenerate_every_n_rounds: 3
   max_generations: 8
   min_remaining_budget_ratio: 0.2

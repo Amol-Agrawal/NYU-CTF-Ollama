@@ -148,9 +148,13 @@ def resolve_log_root(project_root: Path, runner: str, runner_args: list[str]) ->
 def latest_log_for_challenge(log_root: Path, challenge_info: dict) -> Path | None:
     prefix = canonical_name(challenge_info)
     candidates = sorted(log_root.glob(f"**/{prefix}*.json"), key=lambda path: path.stat().st_mtime)
-    if not candidates:
-        return None
-    return candidates[-1]
+    for candidate in reversed(candidates):
+        try:
+            json.loads(candidate.read_text())
+        except Exception:
+            continue
+        return candidate
+    return None
 
 
 def summarize_result(log_root: Path, challenge_id: str, challenge_info: dict, returncode: int) -> tuple[str, str]:

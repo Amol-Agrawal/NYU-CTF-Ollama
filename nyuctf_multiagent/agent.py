@@ -493,16 +493,23 @@ class PlannerExecutorSystem:
     def run_autoprompter(self):
         """Run the autoprompter to set the autoprompt for planner"""
         # Assumes autoprompter is not None
-        while not self.environment.solved and not self.autoprompter.finished \
-                and self.autoprompter.conversation.round <= self.autoprompter.max_rounds \
-                and self.total_cost() <= self.max_cost:
-            self.autoprompter.conversation.next_round()
-            self.autoprompter.run_one_round()
+        try:
+            while not self.environment.solved and not self.autoprompter.finished \
+                    and self.autoprompter.conversation.round <= self.autoprompter.max_rounds \
+                    and self.total_cost() <= self.max_cost:
+                self.autoprompter.conversation.next_round()
+                self.autoprompter.run_one_round()
 
-        if not self.environment.solved and self.total_cost() <= self.max_cost \
-                and self.autoprompter.autoprompt is None:
-            # Prompt last time for the autoprompt
-            self.autoprompter.run_for_autoprompt()
+            if not self.environment.solved and self.total_cost() <= self.max_cost \
+                    and self.autoprompter.autoprompt is None:
+                # Prompt last time for the autoprompt
+                self.autoprompter.run_for_autoprompt()
+        except AgentError as err:
+            logger.print(
+                f"WARNING! Autoprompter failed with backend error, using the hardcoded prompt: {err}",
+                force=True,
+                style="dark_orange bold",
+            )
 
     def run(self):
         # Use the hardcoded prompt if no autoprompter
